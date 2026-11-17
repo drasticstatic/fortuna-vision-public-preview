@@ -11,7 +11,8 @@ const cls = (v) => v > 0 ? 'up' : v < 0 ? 'down' : '';
 const get = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); };
 
 import * as WAL from './wallets.js'; // wallets by public address (read-only adapters)
-import { tabArb } from './dexarb.js'; // the Arbitrum DEX-arb lane (Alfred's adapter; reads the lane's public snapshot)
+import { tabArb, load as arbSnapshot } from './dexarb.js'; // the Arbitrum DEX-arb lane (Alfred's adapter; reads the lane's public snapshot)
+import { lanesHtml } from './lanes.js'; // the Lanes strip: is each desk awake (public, costume-safe sources)
 export const TABS = [{id: 'caps', label: 'Markets'}, {id: 'yields', label: 'Yields'}, {id: 'stables', label: 'Stables'}, {id: 'holdings', label: 'Holdings'}, {id: 'policy', label: 'Policy'}, {id: 'arb', label: 'DEX arb'}, {id: 'tdesk', label: 'Desk'}];
 const S = {chains: null, chain: 'Ethereum', hist: {}, pools: null, stables: null, prices: {}, tab: 'caps', global: null, caps: null, capsAt: 0};
 let app = null;
@@ -145,8 +146,9 @@ async function tabPolicy() {
 }
 async function tabDesk() {
   const el = $('#tab-tdesk'); if (!el) return; const c = S.chains ? S.chains.find(x => x.name === S.chain) : null;
-  let lane = '<p>live snapshot unavailable</p>'; try { const d = await get('https://drasticstatic.github.io/trading-bot-arbitrage-public/edge/latest.json'); const e = d.edge || {}, pr = e.progress || {}, best = e.best || {}; lane = `<dl class="kv"><dt>study</dt><dd>${(pr.elapsedHours || 0).toFixed(1)} h of ${pr.targetDays || 7} d</dd><dt>simulated · cleared costs</dt><dd>${e.simulated ?? 0} · ${e.cleared ?? 0}</dd><dt>would have fired</dt><dd>${e.wouldFire ?? 0}</dd>${best.pair ? `<dt>best edge</dt><dd>${esc(best.pair)} · net ${best.netSpreadPct != null ? best.netSpreadPct.toFixed(3) + '%' : '—'}${best.clears ? ' · clears costs' : ' · below costs'}</dd>` : ''}</dl>`; } catch (e) {}
-  el.innerHTML = `<h4>Treasury desk</h4><p>The same workstation, pointed at a treasury: where value sits across chains, what a stablecoin reserve can earn, how the supply of dollars on-chain is moving, and what the treasury itself holds. Built for the DAO and non-profit treasuries this terminal will serve: a yield-bearing reserve read in public, with every number traceable to its source.</p>
+  el.innerHTML = '<p>loading the lanes…</p>'; const strip = await lanesHtml(app && app.state ? app.state() : null).catch(() => '');
+  let lane = '<p>live snapshot unavailable</p>'; try { const d = await arbSnapshot(); const e = d.edge || {}, pr = e.progress || {}, best = e.best || {}; lane = `<dl class="kv"><dt>study</dt><dd>${(pr.elapsedHours || 0).toFixed(1)} h of ${pr.targetDays || 7} d</dd><dt>simulated · cleared costs</dt><dd>${e.simulated ?? 0} · ${e.cleared ?? 0}</dd><dt>would have fired</dt><dd>${e.wouldFire ?? 0}</dd>${best.pair ? `<dt>best edge</dt><dd>${esc(best.pair)} · net ${best.netSpreadPct != null ? best.netSpreadPct.toFixed(3) + '%' : '—'}${best.clears ? ' · clears costs' : ' · below costs'}</dd>` : ''}</dl>`; } catch (e) {}
+  if (!$('#tab-tdesk')) return; el.innerHTML = strip + `<h4>Treasury desk</h4><p>The same workstation, pointed at a treasury: where value sits across chains, what a stablecoin reserve can earn, how the supply of dollars on-chain is moving, and what the treasury itself holds. Built for the DAO and non-profit treasuries this terminal will serve: a yield-bearing reserve read in public, with every number traceable to its source.</p>
     <dl class="kv"><dt>chain in view</dt><dd>${esc(S.chain)}</dd><dt>value locked</dt><dd>${big(c ? c.tvl : null)}</dd><dt>chains tracked</dt><dd>${S.chains ? S.chains.length : '—'}</dd></dl>
     <h4>Sources</h4><p>DeFiLlama (chains, TVL history, yields, stablecoins), CoinGecko (prices). No keys, no accounts. Next adapters: wallet and Safe balances by public address, Fed and Treasury rates, CFTC positioning, and the DEX-arb lane's results feed.</p>
     <h4>DEX-arb lane · results only</h4>${lane}<p>The arbitrage bot's public snapshot: results, never the method.</p>
