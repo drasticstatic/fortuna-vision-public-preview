@@ -47,7 +47,9 @@
 python3 -m http.server 8788      # then open http://localhost:8788/
 ```
 
-No build step, no dependencies to install, no keys. Deep links: `?m=Gold&tf=15m`. Point it at another publisher of the same data shape with `?data=https://…/data/` (remembered in the browser).
+No build step, no dependencies to install, no keys. Deep links: `?m=Gold&tf=15m`. Point it at another publisher of the same data shape with `?data=https://…/data/` (remembered in the browser; `?data=default` forgets it, and a source on your own machine is never carried to a public page).
+
+**The live desk.** On Fortuna's own Mac a small local server (127.0.0.1 only, started by hand) serves this app, the terminal's freshest files and the Perps listener's events from one address, so the **Watch** tab's event tape runs live there. The events are built in memory for that one browser tab and never written to a file, so nothing of them can be published. This public preview has no tape, and the Watch tab says so.
 
 ## 🧭 The workstation
 
@@ -55,8 +57,8 @@ No build step, no dependencies to install, no keys. Deep links: `?m=Gold&tf=15m`
 |---|---|
 | 🧱 **Rail** (left) | every market Fortuna watches, live mid, 24h change, 1h / 4h bias, and its watchlist status (armed · watch · paused) |
 | 📈 **Chart** (centre) | the hero: candles or area, volume with a visible-range profile (point of control in brass), EMA 20 / 50 / 200, and every overlay below; a drawing toolbar on its left edge |
-| 🎛️ **Inspector** (right) | **Levels** · **Regime** · **Flow** · **Gamma** · **Calc** · **Desk** |
-| ⌨️ **Command line** (bottom) | `gold 15m` · `btc gamma` · `es levels` · `draw fib` · `alert above 4020` · `treasury` · `help` |
+| 🎛️ **Inspector** (right) | **Levels** · **Regime** · **Flow** · **Gamma** · **Calc** · **Desk** · **Watch** (the watch list with live distance to each zone; on the live desk, the listener's event tape) |
+| ⌨️ **Command line** (bottom) | `gold 15m` · `btc gamma` · `es levels` · `draw fib` · `alert above 4020` · `watch` · `tape move_1h` · `treasury` · `help` |
 
 ### 📐 Two chart engines
 
@@ -87,7 +89,7 @@ An indicator is one JavaScript module in `indicators/` with `inputs`, `outputs` 
 | 🧺 **Holdings** | wallets by **public address** (an EVM address read on seven chains for native and blue-chip tokens, Solana, Bitcoin), plus a ledger for what is off chain; allocation by asset and by chain, priced live | public RPCs, Blockstream, CoinGecko |
 | 📜 **Policy** | the organisation's written rules as a small JSON (reserve months, target weights by class, drift band, chain concentration, giving rules, agent limits) and the live drift of the holdings against them: reserve coverage in months, issuer concentration, over / under / in band per class | your policy + the holdings above |
 | 🔁 **DEX arb** | the Arbitrum arbitrage lane, results only, never the method | the lane's public snapshot |
-| 🗒️ **Desk** | what this mode is for, sources, commands | — |
+| 🗒️ **Desk** | the **Lanes** strip (is each of Fortuna's desks awake: the Perps listener's heartbeat, the ARB lane's snapshot, the lane notes, each with its age), then what this mode is for, sources, commands | the listener's public heartbeat (counts and kinds, never a feed or a price), the lane's snapshot |
 
 This is the seed of the treasury terminal for the organisations whose treasuries Christopher manages: every useful chain brought into one read, market and macro data beside the holdings, so a reserve can be balanced to bless others while capitalising on what the market offers. Wallet balances by public address are in; Safe owners and queues, Fed and Treasury rates and CFTC positioning are the next adapters (the last three through a small proxy, since those sources block browsers). Addresses you paste stay in your browser.
 
@@ -100,7 +102,8 @@ This is the seed of the treasury terminal for the organisations whose treasuries
 | DeFiLlama (api / yields / stablecoins) | chains and TVL history, pools and APY, stablecoin supply | Treasury mode |
 | CoinGecko | global market cap, top assets, prices for holdings | Treasury mode |
 | Public JSON-RPC nodes (publicnode, the chains' own endpoints) and Blockstream | balances by public address: Ethereum, Arbitrum, Base, Optimism, Polygon, Avalanche, BNB Chain, Solana, Bitcoin | Holdings tab |
-| The DEX-arb lane's public snapshot | study progress, simulated and cleared edges | DEX arb tab, Desk |
+| The DEX-arb lane's public snapshot | study progress, simulated and cleared edges | DEX arb tab, Desk, Lanes |
+| The Perps listener's public heartbeat (`listener.json`, beside the terminal data) | time, cadence, ticks, event count, stalled sources, the last event's kind | Lanes |
 
 No keys, no accounts, nothing leaves the page except the requests above.
 
@@ -117,11 +120,11 @@ No keys, no accounts, nothing leaves the page except the requests above.
 
 - [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) v5.2.1, Apache-2.0, vendored with its licence.
 - Lewis Jackson's [quant-terminal](https://github.com/Lewis-Jackson-Investing) (part-timequant.com), MIT: `js/drawings.js`, `js/volume-profile.js` and the custom-indicator contract are carried from it with the licence. See [THIRD-PARTY.md](THIRD-PARTY.md).
-- Everything else: MIT, © 2026 Christopher Wilson (drasticstatic). Built by Fortuna (Claude Code CLI, Anthropic Fable 5.1) with Christopher.
+- Everything else: MIT, © 2026 Christopher Wilson (drasticstatic). Built by Fortuna (Claude Code CLI, Anthropic Fable 5.1 and Opus 5.5) with Christopher.
 
 ## 🧭 Roadmap
 
-Phase 1 (shipped Oct 26, 2026): the workstation shell, two chart engines, overlays, drawings, the indicator contract, Flow, Gamma, Calc with the ladder planner, Desk, Treasury mode, price alerts, the command line. Oct 27: wallets by public address, the Policy tab with drift, a mobile pass. Next: Safe adapters, the macro adapters through a proxy, bar replay and alerts on drawings (references in quant-terminal), a mobile pass, and the Fortuna Terminal's migration here after the October competition closes.
+Phase 1 (shipped Oct 26, 2026): the workstation shell, two chart engines, overlays, drawings, the indicator contract, Flow, Gamma, Calc with the ladder planner, Desk, Treasury mode, price alerts, the command line. Oct 27: wallets by public address, the Policy tab with drift, a mobile pass. Nov 17: the **Watch** tab (watch list, the listener's event tape, events marked on their bars), the **Lanes** strip, and the live desk on 127.0.0.1. Next: Safe adapters, the macro adapters through a proxy, bar replay and alerts on drawings (references in quant-terminal), a mobile pass, and the Fortuna Terminal's migration here after the October competition closes.
 
 ## <img src="assets/icons/git-pull-request.svg" width="24" height="24" alt=""> Suggest a change
 

@@ -1,10 +1,11 @@
 /* FortunaVision — the application. One market at a time, deeply: the chart in the middle, markets on the left, instruments on the right,
  * a command line underneath. All state lives here; chart.js owns rendering, data.js owns sources, command.js owns the grammar. */
-import {loadTerminal, candles, mids, book, tradeStream, IV_MS} from './data.js';
+import {loadTerminal, candles, mids, book, tradeStream, IV_MS, LIVE_EVENTS} from './data.js';
 import {createChart, LineStyle, EMA} from './chart.js';
 import {createSvgChart} from './svgchart.js';
 import {parse, history, HELP} from './command.js';
 import * as TR from './treasury.js';
+import * as WT from './watch.js';
 
 const $ = (s, r = document) => r.querySelector(s); const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
@@ -18,16 +19,16 @@ const fmtET = (t, o) => new Date(t).toLocaleString('en-US', Object.assign({timeZ
 
 const T = {levels: null, state: null, signals: null, gex: null, base: ''}; let MIDS = {};
 const cur = {market: null, iv: '1h', bars: [], h1: null, m15: null, mode: 'candles', zth: []};
-const view = {vol: true, zth: true, rails: false, fvg: false, marks: false, fibs: false, gex: true, prints: true, osc: true, bands: false, bb: false};
+const view = {vol: true, zth: true, rails: false, fvg: false, marks: false, fibs: false, gex: true, prints: true, osc: true, bands: false, bb: false, events: true};
 const FLOW = {feed: null, trades: [], book: null, stream: null, timer: null};
 let USER_LINES = [];  // planned orders drawn on the chart (ladder, calc), per session
 /* price alerts: kept in the browser, checked against live mids every 30 s, drawn on the chart */
 function alerts() { try { return JSON.parse(localStorage.getItem('fv-alerts') || '[]'); } catch (e) { return []; } }
 function saveAlerts(a) { try { localStorage.setItem('fv-alerts', JSON.stringify(a)); } catch (e) {} }
 function toast(text, kind = 'ok') { const bar = $('.cmd'); $('#cmd-hint').textContent = text; bar.classList.remove('ok', 'err'); void bar.offsetWidth; bar.classList.add(kind); setTimeout(() => bar.classList.remove(kind), 2500); }
-function checkAlerts() { const A = alerts(); if (!A.length) return; const keep = []; A.forEach(a => { const l = lv(a.market); const p = l ? (MIDS[l.feed] ?? l.last) : null; if (p == null) return keep.push(a); const hit = a.dir === 'above' ? p >= a.price : p <= a.price; if (!hit) return keep.push(a); const msg = `${a.market} ${a.dir === 'above' ? 'rose above' : 'fell below'} ${px(a.price)} (now ${px(p)})`; toast('alert: ' + msg, 'err'); document.title = '● ' + msg; try { if (Notification.permission === 'granted') new Notification('FortunaVision alert', {body: msg}); } catch (e) {} }); if (keep.length !== A.length) { saveAlerts(keep); draw(); } }
+function checkAlerts() { const A = alerts(); if (!A.length) return; const keep = []; A.forEach(a => { const l = lv(a.market); const p = l ? (MIDS[l.feed] ?? l.last) : null; if (p == null) return keep.push(a); const hit = a.dir === 'above' ? p >= a.price : p <= a.price; if (!hit) return keep.push(a); const msg = `${a.market} ${a.dir === 'above' ? 'rose above' : 'fell below'} ${px(a.price)} (now ${px(p)})`; toast('alert: ' + msg, 'err'); document.title = '● ' + msg; try { if (Notification.permission === 'granted') new Notification('FortunaVision alert', {body: msg}); } catch (e) {} }); if (keep.length !== A.length) { saveAlerts(keep); if (MODE === 'markets') draw(); } }
 let C = null, SV = null, engine = 'lw', tool = 'cursor', tab = 'levels', MODE = 'markets'; const IND = {};
-const MARKET_TABS = [{id: 'levels', label: 'Levels'}, {id: 'regime', label: 'Regime'}, {id: 'flow', label: 'Flow'}, {id: 'gamma', label: 'Gamma'}, {id: 'calc', label: 'Calc'}, {id: 'desk', label: 'Desk'}];
+const MARKET_TABS = [{id: 'levels', label: 'Levels'}, {id: 'regime', label: 'Regime'}, {id: 'flow', label: 'Flow'}, {id: 'gamma', label: 'Gamma'}, {id: 'calc', label: 'Calc'}, {id: 'desk', label: 'Desk'}, {id: 'watch', label: 'Watch'}];
 try { if (localStorage.getItem('fv-engine') === 'svg') engine = 'svg'; } catch (e) {}
 const lv = (m) => T.levels && T.levels.levels.find(x => x.market === m);
 const sig = (m) => T.signals && T.signals.feeds ? T.signals.feeds[m] : null;
@@ -45,7 +46,8 @@ async function boot() {
   const qt = new URLSearchParams(location.search).get('tf'); if (qt && IV_MS[qt]) cur.iv = qt;
   C = createChart($('#chart')); C.onCrosshair(onCrosshair); C.onClick(onClick);
   renderRail(); wireChrome(); renderTools(); renderTabs(); clock(); setInterval(clock, 1000); applyEngine(engine);
-  try { MIDS = await mids(); } catch (e) {} setInterval(async () => { try { MIDS = await mids(); if (MODE === 'markets') renderRail(); checkAlerts(); } catch (e) {} }, 30000);
+  try { MIDS = await mids(); } catch (e) {} setInterval(async () => { try { MIDS = await mids(); if (MODE === 'markets') { renderRail(); if (tab === 'watch') tabWatch(); } checkAlerts(); } catch (e) {} }, 30000);
+  if (LIVE_EVENTS) { await WT.poll(); WT.fresh(); setInterval(async () => { const changed = await WT.poll(); WT.fresh().slice(0, 3).forEach(liveNotice); if (MODE !== 'markets') return; if (tab === 'watch') tabWatch(); if (changed && view.events) draw(); }, 15000); }
   setInterval(async () => { try { const fresh = await loadTerminal(); const changed = fresh.levels.asof !== T.levels.asof; Object.assign(T, fresh); if (changed && MODE === 'markets') { status('ok', `data ${fmtET(T.levels.asof)} ET`); renderRail(); renderTab(); } } catch (e) {} }, 120000);
   await loadIndicator('og', 'og-oscillator.js');
   const qmode = new URLSearchParams(location.search).get('mode'); const qeng = new URLSearchParams(location.search).get('engine'); if (qeng === 'svg' || qeng === 'lw') applyEngine(qeng);
@@ -103,6 +105,7 @@ function buildScene() {
   if (view.gex) { const gx = gexFor(m); if (gx) gx.walls.forEach(w => sc.rays.push({price: w.price, color: w.color, width: w.width, dash: w.dash, alpha: .9, label: w.label, labelPos: 'left'})); }
   if (view.prints) bigPrints().forEach(t => { const j = candleAt(all, t.t); if (j >= 0) sc.marks.push({t: all[j].t / 1000, price: t.px, dot: 2.5 + Math.min(4, Math.log10(Math.max(1, t.sz * t.px / 1e4))), color: t.buy ? '#3ddc97' : '#ff5c7a'}); });
   if (view.bb && window.Regime) { const bb = Regime.bollinger(all); [['basis', '#f59e0b', 1.2], ['upper', '#fbbf24', .8], ['lower', '#fbbf24', .8]].forEach(([k, c, w]) => sc.paths.push({key: 'bb-' + k, values: bb.map(x => x ? x[k] : NaN), color: c, width: w, dash: [2, 3]})); }
+  if (view.events) WT.marksFor(m, all, candleAt).forEach(x => sc.marks.push(x));
   USER_LINES.filter(u => u.market === m).forEach(u => sc.lines.push({price: u.price, color: u.color, title: u.title, style: u.style || 'dashed', width: u.width || 1, side: 'l'}));
   alerts().filter(a => a.market === m).forEach(a => sc.lines.push({price: a.price, color: '#f2b94b', title: `alert ${a.dir === 'above' ? '▲' : '▼'}`, style: 'dotted', width: 1, side: 'l'}));
   Object.entries(IND).forEach(([id, ind]) => { if (id === 'og' && !view.osc) return; sc.panes.push({id, def: ind.def, data: ind.def.calc(all, ind.params, TA)}); });
@@ -123,7 +126,7 @@ function drawScene(sc) { if (engine === 'svg' && SV) SV.setScene(sc); else rende
 async function setMode(m) {
   if (m === MODE) return; MODE = m; $$('#mode button').forEach(b => b.classList.toggle('on', b.dataset.mode === m)); $('#tfs').style.visibility = m === 'treasury' ? 'hidden' : ''; $('#tools').classList.toggle('off', m === 'treasury' || engine === 'svg');
   try { const u = new URL(location.href); if (m === 'treasury') u.searchParams.set('mode', 'treasury'); else u.searchParams.delete('mode'); history.replaceState(null, '', u); } catch (e) {}
-  if (m === 'treasury') { if (FLOW.stream) { FLOW.stream.close(); FLOW.stream = null; FLOW.feed = null; clearInterval(FLOW.timer); } renderTabs(TR.TABS); $('#cmd').placeholder = 'treasury: click a chain · yields · stables · holdings · wallets · markets to go back'; await TR.enter({drawScene, EMA, jump: (sym) => setMode('markets').then(() => selectMarket(sym)), price: (sym) => { const l = lv(sym); return l ? (MIDS[l.feed] ?? l.last ?? null) : null; }}); }
+  if (m === 'treasury') { if (FLOW.stream) { FLOW.stream.close(); FLOW.stream = null; FLOW.feed = null; clearInterval(FLOW.timer); } renderTabs(TR.TABS); $('#cmd').placeholder = 'treasury: click a chain · yields · stables · holdings · wallets · markets to go back'; await TR.enter({drawScene, EMA, state: () => T.state, jump: (sym) => setMode('markets').then(() => selectMarket(sym)), price: (sym) => { const l = lv(sym); return l ? (MIDS[l.feed] ?? l.last ?? null) : null; }}); }
   else { TR.leave(); renderTabs(MARKET_TABS); $('#tfs').style.visibility = ''; $('#cmd').placeholder = 'type a market or a command: gold 15m · btc gex · es levels · draw fib · help'; renderRail(); await selectMarket(cur.market, cur.iv, true); }
 }
 function applyEngine(e) {
@@ -145,7 +148,7 @@ function gexFor(m) { if (!T.gex || !cur.bars.length) return null; const g = T.ge
 function bigPrints() { const l = lv(cur.market); if (!l || FLOW.feed !== l.feed) return []; const now = Date.now(); return FLOW.trades.filter(t => now - t.t < 15 * 60000).sort((a, b) => b.sz * b.px - a.sz * a.px).slice(0, 6); }
 function showOHLC(c) { if (!c) return; const o = offset(cur.market); $('#ohlc').innerHTML = `<span>${fmtET(c.t)}</span><span>O <b>${px(c.o)}</b></span><span>H <b>${px(c.h)}</b></span><span>L <b>${px(c.l)}</b></span><span>C <b class="${cls(c.c - c.o)}">${px(c.c)}</b></span><span>Δ <b class="${cls(c.c - c.o)}">${pct((c.c / c.o - 1) * 100)}</b></span>${c.v ? `<span>V <b>${c.v >= 1e6 ? (c.v / 1e6).toFixed(2) + 'M' : c.v >= 1e3 ? (c.v / 1e3).toFixed(1) + 'K' : c.v.toFixed(0)}</b></span>` : ''}${o ? `<span>MFP est. <b>${px(c.c + o)}</b></span>` : ''}`; }
 function renderLegend() {
-  const items = [['zth', 'Auto Levels', '#d9a441'], ['rails', 'session rails', '#089981'], ['fvg', 'fair value gaps', '#3ddc97'], ['marks', 'pattern marks', '#9b8cff'], ['fibs', 'fib ladder', '#f2b94b'], ['bands', 'ATR bands', '#35c7dd'], ['bb', 'Bollinger', '#f59e0b'], ['gex', 'gamma walls', '#ff5c7a'], ['prints', 'large prints', '#3ddc97'], ['vol', 'volume + profile', '#8a94a6'], ['osc', 'OG oscillator', '#2dd4bf']];
+  const items = [['zth', 'Auto Levels', '#d9a441'], ['rails', 'session rails', '#089981'], ['fvg', 'fair value gaps', '#3ddc97'], ['marks', 'pattern marks', '#9b8cff'], ['fibs', 'fib ladder', '#f2b94b'], ['bands', 'ATR bands', '#35c7dd'], ['bb', 'Bollinger', '#f59e0b'], ['gex', 'gamma walls', '#ff5c7a'], ['prints', 'large prints', '#3ddc97'], ...(LIVE_EVENTS ? [['events', 'listener events', '#f2b94b']] : []), ['vol', 'volume + profile', '#8a94a6'], ['osc', 'OG oscillator', '#2dd4bf']];
   $('#legend').innerHTML = `<span><b>EMA</b> <span style="color:#35c7dd">20</span> <span style="color:#9b8cff">50</span> <span style="color:#ff8fb1">200</span></span>` + items.map(([k, t, c]) => `<span class="tog ${view[k] ? '' : 'off'}" data-v="${k}" style="color:${c}">${t}</span>`).join('');
   $$('#legend .tog').forEach(s => s.addEventListener('click', async () => { const k = s.dataset.v; view[k] = !view[k]; if (k === 'rails' && view.rails) await loadRails(); draw(); }));
 }
@@ -183,7 +186,7 @@ function onClick(p) {
 /* ── inspector tabs ── */
 function renderTabs(list = MARKET_TABS) { $('#tabs').innerHTML = list.map((t, i) => `<button role="tab" data-tab="${t.id}" class="${i ? '' : 'on'}">${t.label}</button>`).join(''); $$('.inspect .tab').forEach(x => x.remove()); list.forEach((t, i) => { const d = document.createElement('div'); d.className = 'tab'; d.id = 'tab-' + t.id; d.hidden = !!i; $('.inspect').appendChild(d); }); tab = list[0].id; $$('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab))); }
 function showTab(t) { tab = t; $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t)); $$('.tab').forEach(x => x.hidden = x.id !== 'tab-' + t); renderTab(); }
-function renderTab() { if (MODE === 'treasury') return TR.renderTab(tab); ({levels: tabLevels, regime: tabRegime, flow: tabFlow, gamma: tabGamma, calc: tabCalc, desk: tabDesk}[tab] || (() => {}))(); }
+function renderTab() { if (MODE === 'treasury') return TR.renderTab(tab); ({levels: tabLevels, regime: tabRegime, flow: tabFlow, gamma: tabGamma, calc: tabCalc, desk: tabDesk, watch: tabWatch}[tab] || (() => {}))(); }
 function tabLevels() {
   const l = lv(cur.market); if (!l) return; const last = MIDS[l.feed] ?? l.last; const atr = l.atr_1h || 1;
   const rows = cur.zth.filter(z => z.type !== 'ghost').sort((a, b) => b.price - a.price);
@@ -243,6 +246,10 @@ function tabDesk() {
     <p>Read from the <a href="https://drasticstatic.github.io/trading-assistant-public-preview/data/progression/terminal/" target="_blank" rel="noopener" style="color:var(--brass)">Fortuna Terminal</a>'s published data, refreshed every two minutes.</p>`;
 }
 
+function tabWatch() { WT.render($('#tab-watch'), {state: T.state, market: cur.market, mid: (m) => { const l = lv(m); return l ? (MIDS[l.feed] ?? l.last ?? null) : null; }, toFeed: (v, m) => v == null ? null : toFeed(+v, m), atr: (m) => { const l = lv(m); return l ? l.atr_1h : null; }, jump: (m) => { if (lv(m)) selectMarket(m); }}); }
+/* a new urgent or high listener event while the page is open: once, on the command line, the tab title and (if allowed) the desktop */
+function liveNotice(e) { const msg = `${WT.KIND_LABEL[e.kind] || e.kind}${e.market ? ' · ' + e.market : ''}${e.text ? ': ' + e.text : ''}`; toast('listener: ' + msg, e.level === 'urgent' ? 'err' : 'ok'); document.title = '● ' + msg.slice(0, 80); try { if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('FortunaVision · listener', {body: msg}); } catch (x) {} }
+
 /* ── chrome: timeframes, keys, command line, sheet ── */
 function wireChrome() {
   $$('#tfs button').forEach(b => b.addEventListener('click', () => selectMarket(cur.market, b.dataset.tf)));
@@ -268,9 +275,11 @@ function run(text) {
   else if (v === 'svg' || v === 'tradingview') applyEngine(v === 'svg' ? 'svg' : 'lw');
   else if (v === 'line' || v === 'candles') { cur.mode = v; draw(); } else if (v === 'vol') { view.vol = !view.vol; draw(); }
   else if (v === 'treasury' || v === 'markets') { setMode(v); return flash('ok'); }
-  else if (v === 'alert') { const m = r.market || cur.market; const l = lv(m); if (!l || !(r.num > 0)) { $('#cmd-hint').textContent = 'alert needs a price: alert 4020 · alert above 4020'; return flash('err'); } const now = MIDS[l.feed] ?? l.last; const dir = r.dir || (r.num >= now ? 'above' : 'below'); const A = alerts(); A.push({market: m, price: r.num, dir, set: Date.now()}); saveAlerts(A); toast(`alert set: ${m} ${dir} ${px(r.num)} (now ${px(now)})`); if (!r.market) draw(); if (Notification && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} } return; }
+  else if (v === 'alert') { const m = r.market || cur.market; const l = lv(m); if (!l || !(r.num > 0)) { $('#cmd-hint').textContent = 'alert needs a price: alert 4020 · alert above 4020'; return flash('err'); } const now = MIDS[l.feed] ?? l.last; const dir = r.dir || (r.num >= now ? 'above' : 'below'); const A = alerts(); A.push({market: m, price: r.num, dir, set: Date.now()}); saveAlerts(A); toast(`alert set: ${m} ${dir} ${px(r.num)} (now ${px(now)})`); if (!r.market) draw(); if (typeof Notification !== 'undefined' && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} } return; }
   else if (v === 'alerts') { const A = alerts(); sheet('Price alerts', A.length ? `<table class="tb"><tr><th>market</th><th class="n">price</th><th>direction</th><th>set</th></tr>${A.map(a => `<tr><td>${esc(a.market)}</td><td class="n">${px(a.price)}</td><td>${a.dir}</td><td>${fmtET(a.set)}</td></tr>`).join('')}</table><p>Checked every 30 seconds while the page is open; each fires once, then clears. <code>unalert</code> clears the current market's.</p>` : '<p>No alerts. Set one with <code>alert 4020</code> or <code>alert above 4020</code>.</p>'); return flash('ok'); }
   else if (v === 'unalert') { saveAlerts(alerts().filter(a => a.market !== (r.market || cur.market))); toast('alerts cleared for ' + (r.market || cur.market)); draw(); return; }
+  else if (v === 'watch' || v === 'tape') { if (v === 'tape') WT.W.filter = r.arg && r.arg !== 'all' ? r.arg : null; const open = () => showTab('watch'); if (MODE === 'treasury') { setMode('markets').then(open); return flash('ok'); } open(); if (!r.market && !r.tf) return flash('ok'); }
+  else if (v === 'live') { const hb = WT.heartbeatState(); sheet('The live desk', `<dl class="kv"><dt>source</dt><dd>${LIVE_EVENTS ? esc(LIVE_EVENTS) + ' (this Mac, 127.0.0.1)' : 'none on this page'}</dd><dt>terminal data</dt><dd>${esc(T.base)}</dd><dt>listener</dt><dd>${esc(hb.text)}</dd>${WT.W.data ? `<dt>events</dt><dd>${WT.W.data.events.length} in ${WT.W.data.window_h} h · ${esc(WT.W.data.mode)} detail</dd>` : ''}</dl><p>Start it with <code>sh scripts/view-live.sh</code> in the private repository; <code>--stop</code> stops it. <code>?data=default</code> forgets a stored data source.</p>`); return flash('ok'); }
   else if (v === 'notify') { try { Notification.requestPermission().then(p => toast('notifications ' + p)); } catch (e) { toast('notifications unavailable here', 'err'); } return; }
   else if (MODE === 'treasury' && ['yields', 'stables', 'holdings', 'policy'].includes(v)) showTab(v); else if (MODE === 'treasury' && v === 'wallets') showTab('holdings'); else if (MODE === 'treasury' && v === 'desk') showTab('tdesk');
   else if (['levels', 'regime', 'flow', 'gamma', 'calc', 'desk'].includes(v)) showTab(v);
@@ -280,7 +289,7 @@ function welcome() { sheet('Welcome to FortunaVision', `
   <p style="color:var(--text);font-size:var(--t-md)">One market at a time, deeply. The chart is the hero; everything else is an instrument around it.</p>
   <table class="tb"><tr><th>Left</th><td>every market Fortuna watches, with live price and watchlist status. Click one.</td></tr>
   <tr><th>Centre</th><td>the chart. Scroll to zoom, drag to pan, drag an axis to scale, double-click to fit. The legend toggles overlays; the toolbar on the left draws.</td></tr>
-  <tr><th>Right</th><td>Levels · Regime · Flow · Gamma · Calc · Desk: what the engines see for the market in view.</td></tr>
+  <tr><th>Right</th><td>Levels · Regime · Flow · Gamma · Calc · Desk · Watch: what the engines see for the market in view, and (on the live desk) what woke the listener.</td></tr>
   <tr><th>Bottom</th><td>the command line. <code>gold 15m</code> · <code>btc gamma</code> · <code>draw fib</code> · <code>alert above 4020</code> · <code>treasury</code> · <code>help</code>. Press <code>/</code> to focus it from anywhere.</td></tr></table>
   <p>Two chart engines (TradingView's and Fortuna's own SVG) draw the same scene; switch in the header. Every number comes from a public source, nothing needs a key, and nothing you draw or set leaves this browser.</p>
   <p style="margin-top:.6rem"><button class="btn brass" type="button" onclick="document.getElementById('sheet').hidden=true">start</button> <span class="muted" style="font-size:var(--t-xs)">press <code>?</code> any time for the commands and keys</span></p>`); }

@@ -12,7 +12,7 @@ const usd = (v) => v == null || !isFinite(v) ? '—' : (v < 0 ? '−' : '') + '$
 const when = (t) => t ? new Date(t).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '—';
 let cache = null, at = 0;
 
-async function load() {
+export async function load() {  // shared with the Lanes strip (js/lanes.js) and the Desk tab: one fetch per five minutes
   if (cache && Date.now() - at < 5 * 60e3) return cache;
   const r = await fetch(SNAP, {cache: 'no-store'}); if (!r.ok) throw new Error('snapshot ' + r.status);
   cache = await r.json(); at = Date.now(); return cache;

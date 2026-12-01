@@ -1,14 +1,26 @@
 /* Data sources. Every number on screen comes from a public endpoint named here.
  *  - Fortuna's published terminal data (levels, state, signals, gamma): static JSON on GitHub Pages, CORS open.
  *  - Hyperliquid public API: candles, mids, order book, live trades (websocket). No key.
- * Override the terminal data base with ?data=<url> (kept in localStorage) to point FortunaVision at another publisher. */
+ * Override the terminal data base with ?data=<url> (kept in localStorage) to point FortunaVision at another publisher;
+ * ?data=default forgets it. A stored base that points at this machine (127.0.0.1, localhost or a path like /ta/) is
+ * honoured only while the page itself is served from this machine, so the public preview never inherits a local one.
+ *  - The live desk (scripts/serve-live.py, 127.0.0.1 only): /ta/ for the terminal's files, /live/events.json for the
+ *    listener's events. Neither exists on the public preview. */
 export const DEFAULT_DATA = 'https://drasticstatic.github.io/trading-assistant-public-preview/data/progression/terminal/data/';
 export const HL = 'https://api.hyperliquid.xyz/info';
 export const HL_WS = 'wss://api.hyperliquid.xyz/ws';
 export const IV_MS = {'5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5};
+export const LOCAL_PAGE = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+export const LIVE_EVENTS = LOCAL_PAGE ? '/live/events.json' : null;
+const localBase = (s) => !/^https?:\/\//i.test(s) || /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i.test(s);
 
 export function dataBase() {
-  try { const q = new URLSearchParams(location.search).get('data'); if (q) { localStorage.setItem('fv-data', q); return q.endsWith('/') ? q : q + '/'; } const s = localStorage.getItem('fv-data'); if (s) return s.endsWith('/') ? s : s + '/'; } catch (e) {}
+  const slash = (s) => s.endsWith('/') ? s : s + '/';
+  try {
+    const sp = new URLSearchParams(location.search);
+    if (sp.has('data')) { const q = (sp.get('data') || '').trim(); if (!q || q === 'default') localStorage.removeItem('fv-data'); else { localStorage.setItem('fv-data', q); return slash(q); } }
+    const s = localStorage.getItem('fv-data'); if (s && (LOCAL_PAGE || !localBase(s))) return slash(s);
+  } catch (e) {}
   return location.protocol === 'file:' ? 'data/' : DEFAULT_DATA;
 }
 const base = dataBase();
